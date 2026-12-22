@@ -33,6 +33,9 @@ use uuid::Uuid;
 mod jobs;
 use jobs::Job;
 
+/// Time for in-flight replies to reach the client before a stopped standalone server exits.
+const STANDALONE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
 #[derive(Clone)]
 pub struct DaemonServer(Arc<Resident>);
 
@@ -381,6 +384,16 @@ impl DaemonServer {
                                 tracing::error!(?e, "Failed to cancel active uplink");
                             }
                             server.refresh_panel().await;
+                            if state == SessionState::Terminated && server.0.desktop.is_none() {
+                                // A standalone server cannot act again after Stop. Free the
+                                // desktop claim now and exit once pending replies have flushed.
+                                *server.0.updates.lock().await = None;
+                                let cancel = server.0.cancel.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(STANDALONE_EXIT_GRACE).await;
+                                    cancel.cancel();
+                                });
+                            }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => server.0.cancel.cancel(),
                         _ => {}

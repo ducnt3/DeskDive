@@ -2774,3 +2774,20 @@ async fn status_reports_live_voice_device_recovery_and_degraded_states() {
         assert_eq!(status.voice_device, expected);
     }
 }
+
+#[tokio::test]
+async fn stopping_a_standalone_server_shuts_it_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = resident(dir.path()).await;
+    let background = server.run_background();
+    let cancel = server.cancellation_token();
+    assert!(!cancel.is_cancelled());
+    // Let the background task subscribe to session events before Stop.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let reply = server.request(IpcRequest::Stop).await;
+    assert!(!matches!(reply, IpcResponse::Error { .. }));
+    tokio::time::timeout(std::time::Duration::from_secs(3), cancel.cancelled())
+        .await
+        .expect("a stopped standalone session must exit instead of holding the desktop claim");
+    background.await.unwrap();
+}
